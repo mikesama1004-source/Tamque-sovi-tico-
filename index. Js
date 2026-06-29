@@ -1,0 +1,157 @@
+const { default: makeWASocket, useMultiFileAuthState, downloadContentFromMessage } = require('@whiskeysockets/baileys');
+const pino = require('pino');
+const { Sticker, StickerTypes } = require('wa-sticker-formatter');
+const http = require('http');
+
+// Servidor básico para que Render no marque error de bindeo de puerto
+http.createServer((req, res) => {
+    res.writeHead(200, {'Content-Type': 'text/plain'});
+    res.end('Bot Online\n');
+}).listen(process.env.PORT || 3000);
+
+// Base de datos temporal en memoria (Todos empiezan con 5000 Michael dólares)
+const carteras = {};
+
+const respuestasTrabajo = [
+    "Has trabajado durante una semana y ganaste 6,750 Michael dólar.",
+    "Le diste clases de regularización a unos niños hiperactivos. ¡Ganaste 4,200 Michael dólar!",
+    "Trabajaste de repartidor de comida y un cliente generoso te dejó 8,000 Michael dólar.",
+    "Paseaste a 10 perritos toda la tarde. Terminaste cansado pero con 5,500 Michael dólar.",
+    "Te contrataron para limpiar una mansión y encontraste un billete de 9,000 Michael dólar.",
+    "Trabajaste en un call center esquivando insultos por 8 horas. Recompensa: 7,100 Michael dólar.",
+    "Fuiste extra en una película de zombies y te pagaron 6,000 Michael dólar por actuar como muerto.",
+    "Vendiste postres en la escuela y te fue genial. Ganaste 5,800 Michael dólar.",
+    "Ayudaste a tu tío a armar un mueble sin que sobraran tornillos. Te dio 4,500 Michael dólar.",
+    "Trabajaste de DJ en una fiesta de quinceaños. Ganaste 8,500 Michael dólar.",
+    "Cuidaste la casa de tus vecinos mientras estaban de viaje. Ganaste 6,200 Michael dólar.",
+    "Lavaste 15 autos en un día caluroso. Quedaste empapado pero con 7,500 Michael dólar.",
+    "Diseñaste un logo rápido para un negocio local. Te pagaron 9,500 Michael dólar.",
+    "Trabajaste en una cafetería haciendo dibujos en la espuma del café. Ganaste 5,000 Michael dólar.",
+    "Transcribiste unos audios larguísimos y aburridos, pero ganaste 6,900 Michael dólar."
+];
+
+const respuestasCrimen = [
+    { texto: "Vendiste el chihuahua de tu ex por 10,000 Michael dólar. ¡Un éxito total!", dinero: 10000 },
+    { texto: "Te atraparon robándote una soda en la tienda de la esquina y te quitaron 3,000 Michael dólar por pendejo.", dinero: -3000 },
+    { texto: "Hackeaste el Wi-Fi del vecino millonario y desviaste 12,000 Michael dólar.", dinero: 12000 },
+    { texto: "Intentaste asaltar un banco con una pistola de agua, te multaron con 5,000 Michael dólar.", dinero: -5000 },
+    { texto: "Te robaste los exámenes finales para venderlos, pero te multaron con 3,000 Michael dólar.", dinero: -3000 },
+    { texto: "Le vendiste un terreno en la Luna a un despistado. Ganaste 15,000 Michael dólar.", dinero: 15000 },
+    { texto: "Te metiste a robar a una casa de un boxeador. Te dio una paliza y gastaste 4,000 Michael dólar en hospital.", dinero: -4000 },
+    { texto: "Engañaste a alguien vendiéndole un iPhone que era un jabón. Ganaste 11,500 Michael dólar.", dinero: 11500 },
+    { texto: "Intentaste clonar una tarjeta, pero clonaste la tuya por error y te autorobaste 6,000 Michael dólar.", dinero: -6000 },
+    { texto: "Secuestraste temporalmente al gato de una señora adinerada. Rescate: 13,500 Michael dólar.", dinero: 13500 },
+    { texto: "Te cacharon saliendo del súper con tres Nutellas en los pantalones. Te quitaron 2,500 Michael dólar.", dinero: -2500 },
+    { texto: "Vendiste un 'elixir de la juventud' que era agua con azúcar. Un tonto te pagó 9,000 Michael dólar.", dinero: 9000 },
+    { texto: "Intentaste hacer un grafiti ilegal, te manchaste la ropa y perdiste 3,500 Michael dólar.", dinero: -3500 },
+    { texto: "Contrabandeaste dulces prohibidos en la escuela. Ganaste 14,000 Michael dólar.", dinero: 14000 },
+    { texto: "Le robaste los dulces a un niño, pero el niño sabía karate y te quitó 5,000 Michael dólar.", dinero: -5000 }
+];
+
+async function iniciarBot() {
+    const { state, saveCreats } = await useMultiFileAuthState('sesion_auth');
+    
+    const sock = makeWASocket({
+        auth: state,
+        logger: pino({ level: 'silent' }),
+        printQRInTerminal: true
+    });
+
+    sock.ev.on('creds.update', async () => {
+        // Guardar credenciales si cambia el estado
+    });
+
+    sock.ev.on('messages.upsert', async m => {
+        const msg = m.messages[0];
+        if (!msg.message || msg.key.fromMe) return;
+
+        const jid = msg.key.remoteJid;
+        const usuario = msg.key.participant || jid;
+        
+        // Inicializar dinero si el usuario es nuevo
+        if (!carteras[usuario]) carteras[usuario] = 5000;
+
+        // Obtener texto del mensaje
+        const texto = msg.message.conversation || msg.message.extendedTextMessage?.text || "";
+        const args = texto.split(" ");
+        const comando = args[0].toLowerCase();
+
+        // 1. COMANDO STICKER (#s)
+        const tipoImagen = msg.message?.imageMessage || msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage;
+        if (comando === '#s' && tipoImagen) {
+            try {
+                await sock.sendMessage(jid, { text: "⏳ Procesando tu sticker..." });
+                const imagenMensaje = msg.message?.imageMessage || msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage;
+                const stream = await downloadContentFromMessage(imagenMensaje, 'image');
+                let buffer = Buffer.from([]);
+                for await (const chunk of stream) {
+                    buffer = Buffer.concat([buffer, chunk]);
+                }
+                const sticker = new Sticker(buffer, {
+                    pack: 'Michael Bot',
+                    author: 'Sticker Bot',
+                    type: StickerTypes.FULL,
+                    quality: 70
+                });
+                const stickerBuffer = await sticker.toBuffer();
+                await sock.sendMessage(jid, { sticker: stickerBuffer });
+            } catch (e) {
+                await sock.sendMessage(jid, { text: "❌ Error al crear el sticker." });
+            }
+        }
+
+        // 2. COMANDO TRABAJO (#trabajo)
+        if (comando === '#trabajo') {
+            const randomIdx = Math.floor(Math.random() * respuestasTrabajo.length);
+            const frase = respuestasTrabajo[randomIdx];
+            
+            // Extraer número de la frase de forma rústica
+            const dineroGanado = parseInt(frase.replace(/[^0-9]/g, '')) || 5000;
+            carteras[usuario] += dineroGanado;
+
+            await sock.sendMessage(jid, { text: `💼 ${frase}\n💰 Saldo actual: ${carteras[usuario]} Michael dólares.` });
+        }
+
+        // 3. COMANDO CRIMEN (#crime)
+        if (comando === '#crime') {
+            const randomIdx = Math.floor(Math.random() * respuestasCrimen.length);
+            const crimen = respuestasCrimen[randomIdx];
+            carteras[usuario] += crimen.dinero;
+            if (carteras[usuario] < 0) carteras[usuario] = 0; // No dinero negativo
+
+            await sock.sendMessage(jid, { text: `🥷 ${crimen.texto}\n💰 Saldo actual: ${carteras[usuario]} Michael dólares.` });
+        }
+
+        // 4. COMANDO RULETA (#rt <black/red> <cantidad>)
+        if (comando === '#rt') {
+            const eleccion = args[1]?.toLowerCase();
+            const apuesta = parseInt(args[2]);
+
+            if (!eleccion || (eleccion !== 'red' && eleccion !== 'black') || isNaN(apuesta) || apuesta <= 0) {
+                return await sock.sendMessage(jid, { text: "⚠️ Uso correcto: #rt [red|black] [cantidad]\nEjemplo: #rt red 1000" });
+            }
+
+            if (carteras[usuario] < apuesta) {
+                return await sock.sendMessage(jid, { text: `❌ No tienes suficientes Michael dólares. Tu saldo es de ${carteras[usuario]}.` });
+            }
+
+            const resultado = Math.random() < 0.5 ? 'red' : 'black';
+            const colorEmoji = resultado === 'red' ? '🔴 RED' : '⚫ BLACK';
+
+            if (eleccion === resultado) {
+                carteras[usuario] += apuesta;
+                await sock.sendMessage(jid, { text: `🎰 ¡Salió ${colorEmoji}! ¡Ganaste! Duplicaste tu apuesta. 🎉\n💰 Nuevo Saldo: ${carteras[usuario]} Michael dólares.` });
+            } else {
+                carteras[usuario] -= apuesta;
+                await sock.sendMessage(jid, { text: `🎰 ¡Salió ${colorEmoji}! Perdiste tu apuesta. F en el chat. 😢\n💰 Nuevo Saldo: ${carteras[usuario]} Michael dólares.` });
+            }
+        }
+        
+        // 5. COMANDO SALDO (#saldo)
+        if (comando === '#saldo') {
+            await sock.sendMessage(jid, { text: `💰 Tu saldo actual es de: ${carteras[usuario]} Michael dólares.` });
+        }
+    });
+}
+
+iniciarBot().catch(err => console.log("Error iniciando el bot:", err));
